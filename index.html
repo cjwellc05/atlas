@@ -276,6 +276,27 @@ legend{font-family:var(--f-display);font-weight:700;font-size:19px;letter-spacin
 .wclock.sm .tbar{margin-top:8px}
 .wclock.up{border-color:var(--good)}
 .wclock.up .wt,.wclock.up .wl{color:var(--good)}
+/* Guided workout fits one phone screen: compact header, smaller drawing, weight and reps side by side */
+.guiding main{gap:10px;padding-top:10px}
+.guiding .top{padding-block:8px}
+.guiding .dayhead{flex-direction:row;align-items:baseline;gap:10px;flex-wrap:wrap}
+.guiding .dayhead h1{font-size:26px}
+.guiding .guide{padding:14px;gap:10px}
+.guiding .gname{font-size:26px}
+.guiding .guide .eyebrow{font-size:11.5px}
+.guiding .guide .cue{font-size:13.5px;line-height:1.4}
+.guiding .guide .last{margin:-4px 0 0;font-size:12.5px}
+.guiding .guide .btn.big{padding:14px}
+.guiding .guide .figs{padding:4px 8px}
+.guiding .guide .fig svg{max-height:84px;width:auto;max-width:100%}
+.guiding .guide .fig figcaption{font-size:10px}
+.gsteps{display:flex;gap:10px}
+.gsteps > *{flex:1;min-width:0}
+.gsteps .stepper{grid-template-columns:44px 1fr 44px;gap:4px}
+.gsteps .stepper button{height:48px}
+.gsteps .stepper .val b{font-size:28px}
+.gsteps .stepper .val small{font-size:11px;line-height:1.2}
+.guiding .upnext{padding-top:8px;font-size:13px}
 .upnext{font-size:13.5px;color:var(--muted);border-top:1px solid var(--line);padding-top:10px}
 .cdone{color:var(--good);font-weight:700;font-size:14px}
 .cheer{margin:6px 0 0;font-size:14.5px;line-height:1.45;color:var(--ink);border-left:3px solid var(--accent);padding-left:10px}
@@ -1525,9 +1546,10 @@ function guideView(p,day){
   const w=s.w===''?it.w:+s.w,r=s.r===''?it.hi:+s.r;
   const nx=steps.slice(idx+1).find(x=>!isDone(x));
   h+=`<section class="guide">${S.cheer?`<p class="gcheer">${esc(S.cheer)}</p>`:''}<div class="eyebrow">${it.label} · Set ${si+1} of ${it.rx.sets} · target ${it.prog?esc(it.tgt):`${it.lo}–${it.hi}${time?' sec':' reps'}`}</div><p class="effort" style="margin:-8px 0 0">${it.peff?esc(it.peff):rirText(p,it,mesoInfo(p))}${si===it.rx.sets-1&&it.ex.k!=='c'&&!mesoInfo(p).deload?' (this is the last set)':''}</p><h2 class="gname">${esc(ex.n)}</h2>${lastLine(p,ex)?`<p class="last">${esc(lastLine(p,ex))}</p>`:''}${exGraphic(ex)}<p class="cue">${esc(ex.cue)} <button class="link" data-act="info" data-ex="${ex.id}">Full how-to</button></p>`;
+  h+=`<div class="gsteps">`;
   if(it.w!=null)h+=`<div class="stepper"><button data-act="gstep" data-f="w" data-d="-5" aria-label="Less weight">−</button><div class="val"><b>${w}</b><small>lb${ex.load==='db'?' each':''}</small></div><button data-act="gstep" data-f="w" data-d="5" aria-label="More weight">+</button></div>`;
   else h+=`<p class="cue"><b>${wtag(ex)}</b></p>`;
-  h+=`<div class="stepper"><button data-act="gstep" data-f="r" data-d="${big?-5:-1}" aria-label="Fewer">−</button><div class="val"><b>${r}</b><small>${time?'seconds':un==='yd'?'yards':un==='m'?'meters':'reps done'}${it.tgt&&it.tgt.includes('/side')?' per side':''}</small></div><button data-act="gstep" data-f="r" data-d="${big?5:1}" aria-label="More">+</button></div>
+  h+=`<div class="stepper"><button data-act="gstep" data-f="r" data-d="${big?-5:-1}" aria-label="Fewer">−</button><div class="val"><b>${r}</b><small>${time?'seconds':un==='yd'?'yards':un==='m'?'meters':'reps done'}${it.tgt&&it.tgt.includes('/side')?' per side':''}</small></div><button data-act="gstep" data-f="r" data-d="${big?5:1}" aria-label="More">+</button></div></div>
   ${time?holdHTML(it,si,r):''}<button class="btn wide big" data-act="gdone">Set done · start rest</button>
   <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><button class="link" data-act="gskip">Skip this exercise</button><button class="link" data-act="swap" data-key="${it.key}" data-m="${it.m}" data-cur="${ex.id}">Swap</button><button class="link" data-act="unguide">Full list</button></div>${day.flow?`<button class="btn sec wide" data-act="finish">Done for today · Finish workout</button>`:''}
   ${nx?`<div class="upnext">Up next: <b>${esc(nx[0].ex.n)}</b>, set ${nx[1]+1}${nx[0]===it?'':(it.partner===nx[0]?' (paired: go straight there)':'')}</div>`:''}${skippedHTML(day,d)}</section>`;
@@ -1666,6 +1688,7 @@ function todayView(p,plan){
   }
   if(sel===t&&!S.guide&&!pre)h+=coachCard(p,plan,day,c);
   if(day&&S.guide){
+    h=S.summary?summaryCard():'';
     h+=`<section class="dayhead"><div class="eyebrow">Guided workout</div><h1>${esc(day.name)}</h1></section>`;
     if(day.low)h+=`<div class="banner">Low-energy day: one set less on each lift, same weights.</div>`;
     h+=guideView(p,day);
@@ -2116,7 +2139,7 @@ function render(){
   else if(S.tab==='lib')body+=libView(p,plan);
   else if(S.tab==='progress')body+=progressView(p,plan);
   else body+=profileView(p);
-  $app.innerHTML=`<div class="shell">${header(p)}<main>${body}</main></div>${timerHTML()}${tabs()}${sheetView(p,plan)}`;
+  $app.innerHTML=`<div class="shell${S.guide&&S.tab==='today'?' guiding':''}">${header(p)}<main>${body}</main></div>${timerHTML()}${tabs()}${sheetView(p,plan)}`;
   renderTimer();
   syncWake();
 }
