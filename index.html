@@ -905,7 +905,7 @@ function buildPlan(p){
     const seen=new Set(),its=[];
     w.list.forEach(id=>{const ex=BY[id];if(!ex||!avail(ex,eq)||seen.has(id))return;seen.add(id);const it=makeItem(p,ex,'d'+w.id+'u'+id);if(focus2.has(ex.m))it.rx.sets+=1;if(meso.deload)it.rx.sets=Math.max(1,Math.round(it.rx.sets*0.5));its.push(it);});
     const items=w.flow?its.map((it,i)=>(it.label=String.fromCharCode(65+(i%26)),it)):pairUp(its,p),dt=isoDate(dateFor(w.wd));
-    const d={wd:w.wd,di:w.id,tk:null,name:w.name,items,custom:true,...(w.gen?{gen:true,flow:!!w.flow,grp:w.grp||null,replaced,rname:w.rname||null,genHigh:w.high}:{}),legs:items.some(it=>it.ex.k==='c'&&LOWER.has(it.ex.m)),comp:new Set(items.filter(it=>it.ex.k==='c'&&it.ex.m!=='power').map(it=>it.ex.m)),mins:estMin(items)};
+    const d={wd:w.wd,di:w.id,tk:null,name:w.name,items,custom:true,...(w.gen?{gen:true,flow:!!w.flow,grp:w.grp||null,need:!!w.need,needTgt:w.tgt||[],needSore:w.sore||[],replaced,rname:w.rname||null,genHigh:w.high}:{}),legs:items.some(it=>it.ex.k==='c'&&LOWER.has(it.ex.m)),comp:new Set(items.filter(it=>it.ex.k==='c'&&it.ex.m!=='power').map(it=>it.ex.m)),mins:estMin(items)};
     if(w.wd<t&&sess.some(x=>x.date===dt&&x.di===w.id))d.done=true;
     if(w.wd<t&&!d.done&&!w.log)return;
     if(w.log)d.log=true;
@@ -1108,6 +1108,46 @@ function genWorkout(p,wd,open){
   const kind=isHL(p)||st?(high?'high-day':'low-day'):'';
   return{name:`Random ${kind?kind+' ':''}workout`,rname:base?base.name:null,high,list:list.map(x=>x.id),ms:[...fits].filter(m=>m!=='power')};
 }
+// "Muscles that need it": ranks every muscle by days since it was last trained (and how little it got
+// in the past week), leaves out the ones you marked sore and ones trained in the last two days.
+function needRank(p,wd,sore){
+  const eq=eqSet(p),dt=isoDate(dateFor(wd)),ref=new Date(dt+'T12:00'),soreS=new Set(sore||[]),last={},wk={};
+  (p.sessions||[]).forEach(s=>{if(s.date>dt)return;const age=(ref-new Date(s.date+'T12:00'))/864e5;s.entries.forEach(e=>{const ex=BY[e.id];if(!ex)return;
+    const ms=[ex.m];if(ex.k==='c'&&e.sets.length>=2)ms.push(...ex.s);ms.forEach(m=>{if(!last[m]||s.date>last[m])last[m]=s.date;});
+    if(age<7)setsByMuscle([{ex,sets:e.sets.length}],wk);});});
+  return Object.keys(MUSCLES).filter(m=>m!=='power'&&LIB.some(x=>x.m===m&&!x.po&&avail(x,eq))).map(m=>{
+    const days=last[m]?Math.max(0,Math.round((ref-new Date(last[m]+'T12:00'))/864e5)):null;
+    return{m,days,sets:Math.round(wk[m]||0),sore:soreS.has(m),rec:days!=null&&days<2};
+  }).map(x=>({...x,score:(x.days==null?30:Math.min(x.days,30))-x.sets*0.4-(x.m==='core'||x.m==='calves'?1.5:0)}))
+    .sort((a,b)=>b.score-a.score);
+}
+const needAgo=x=>x.days==null?'not trained yet':x.days===0?'trained today':x.days===1?'trained yesterday':x.days+' days ago';
+function needWorkout(p,wd,sore){
+  const eq=eqSet(p),soreS=new Set(sore||[]),rank=needRank(p,wd,sore),rnd=()=>Math.random();
+  // Jitter so "Build again" gives a different mix among muscles that are about equally due.
+  let pool=rank.filter(x=>!x.sore&&!x.rec).map(x=>({...x,j:x.score+rnd()*1.5})).sort((a,b)=>b.j-a.j);
+  if(pool.length<2)pool=rank.filter(x=>!x.sore).sort((a,b)=>a.rec-b.rec||b.score-a.score);
+  const n=Math.max(4,Math.min(7,(+p.minutes||60)>=60?6:5)),T=Math.min(pool.length,n>=6?4:3);
+  const tg=pool.slice(0,T),BIG=new Set(['quads','hamstrings','glutes','chest','lats','upperback','shoulders']);
+  // Sore muscles are never a target. Exercises that also load one on the side (a row works the biceps, a press
+  // the triceps) are skipped whenever another exercise of the same kind fits the slot.
+  const side=new Set(LIB.filter(x=>x.s.some(m=>soreS.has(m))).map(x=>x.id)),used=new Set(),seed='n'+Date.now()+'|'+Math.floor(rnd()*1e6),list=[];
+  const take=(m,k,i)=>{const sl={m,k,seed,key:'n'+i+m};let ex=pickEx(sl,eq,new Set([...used,...side]),{},p);
+    if(!ex||ex.k!==k){const ex2=pickEx(sl,eq,used,{},p);if(ex2&&(!ex||ex2.k===k))ex=ex2;}
+    if(ex){used.add(ex.id);list.push(ex);}return !!ex;};
+  tg.forEach((x,i)=>take(x.m,BIG.has(x.m)?'c':'i',i));
+  // Second exercises go to the bigger muscles first; core and calves get one each unless there's room left.
+  const tg2=[...tg].sort((a,b)=>(BIG.has(b.m)-BIG.has(a.m)));
+  for(let pass=0;list.length<n&&pass<2;pass++)tg2.forEach((x,i)=>{if(list.length<n&&(pass||BIG.has(x.m)))take(x.m,'i',10+pass*10+i);});
+  pool.slice(T).forEach((x,i)=>{if(list.length<n)take(x.m,'i',50+i);});
+  const ord=ex=>ex.k==='c'?1:(ex.m==='core'||ex.m==='calves')?3:2;
+  list.sort((a,b)=>ord(a)-ord(b));
+  const cap=(+p.minutes||60)+5;
+  while(list.length>4&&estMin(pairUp(list.map((ex,i)=>makeItem(p,ex,'t'+i)),p))>cap)list.splice(list.map(ord).lastIndexOf(Math.max(...list.map(ord))),1);
+  const have=new Set(list.map(x=>x.m));
+  return{list:list.map(x=>x.id),tgt:tg.filter(x=>have.has(x.m)).map(x=>[x.m,x.days]),high:list.some(x=>x.k==='c'&&LOWER.has(x.m))};
+}
+const needBtn=(wd,cls)=>`<button class="${cls||'btn sec wide'}" data-act="need" data-wd="${wd}">${cls?`<span><b>Muscles that need it</b><small>Mark what’s sore, then Atlas trains what’s most overdue</small></span><span class="tag">Pick</span>`:'Muscles that need it: skip what’s sore'}</button>`;
 // Nonstop workout: once every set on the page is done or skipped, the next exercise is added.
 // It comes from the shuffled list made at the start, then from random picks for the day's muscles.
 function flowNext(p,day,d){
@@ -1467,6 +1507,8 @@ function statusTiles(ms){
 function muscleAlerts(p,plan,day,sel){
   if(sel!==todayIdx())return '';
   const inDay=new Set(day?day.items.map(i=>i.ex.m):[]);
+  // Don't push a muscle you've said is sore.
+  const ci=p.checkin&&p.checkin.date===isoDate()?p.checkin:null;[...(ci&&ci.sore||[]),...(day&&day.needSore||[])].forEach(m=>inDay.add(m));
   const ms=muscleStatus(p,plan).filter(s=>!inDay.has(s.m)&&((s.st==='overdue'&&(s.next==null||s.next>1))||(s.st==='due'&&(s.next==null||s.next>2)))).sort((a,b)=>b.days-a.days).slice(0,4);
   if(!ms.length)return '';
   const eq=eqSet(p);
@@ -1686,7 +1728,7 @@ function todayView(p,plan){
     const prev=plan.byWd[(sel+6)%7];let next=null;
     for(let k=1;k<=7;k++){const d=plan.byWd[(sel+k)%7];if(d){next=d;break;}}
     h+=`<section class="card"><p style="margin:0">${sel<t?(c?'No lifting logged this day.':'No workout logged this day.'):`${c?'No lifting today.':'Full rest.'} Muscles rebuild between sessions, so recovery days are when strength and size actually grow.`}</p>${prev&&!pre?`<p class="note" style="margin-top:8px">Recovering from ${WD[prev.wd]}: ${listJoin([...prev.comp].map(m=>MUSCLES[m]))}.</p>`:''}${next?`<p class="note" style="margin-top:4px">Next lift: ${esc(next.name)} on ${WDL[next.wd]}. Tap a day above to train it now.</p>`:''}</section>`;
-    if(!pre&&sel>=t)h+=`<button class="btn sec wide" data-act="gen" data-wd="${sel}">${DICE}Random workout</button><button class="btn sec wide" data-act="flow" data-wd="${sel}">${DICE}Nonstop: one random exercise at a time</button><button class="btn sec wide" data-act="grp" data-wd="${sel}">Train one muscle group: legs, chest, arms…</button>`;
+    if(!pre&&sel>=t)h+=`<button class="btn sec wide" data-act="gen" data-wd="${sel}">${DICE}Random workout</button><button class="btn sec wide" data-act="flow" data-wd="${sel}">${DICE}Nonstop: one random exercise at a time</button><button class="btn sec wide" data-act="grp" data-wd="${sel}">Train one muscle group: legs, chest, arms…</button>${needBtn(sel)}`;
     if(!pre&&sel>=t)h+=newWorkoutBtn(sel,true);
   }
   if(!day&&sel===t){const ms=muscleStatus(p,plan);if(ms.length)h+=`<section class="card"><h2 style="margin-bottom:8px">Muscle status</h2>${statusTiles(ms)}</section>`;}
@@ -1709,8 +1751,9 @@ function todayView(p,plan){
     if(!day.catchup&&!day.custom&&!logged)h+=`<button class="btn sec wide" data-act="shuffle" data-di="${day.di}">${SHUF}Shuffle exercises</button><p class="note" style="text-align:center;margin-top:-6px">New exercises for the same muscles. They stick until you shuffle again.</p>`;
     if(day.flow&&!day.done&&sel>=t)h+=`<section class="card"><div class="eyebrow">${DICE}Nonstop workout</div><p class="note" style="color:var(--ink);margin:4px 0 8px">One exercise at a time. When you finish an exercise, Atlas adds a new one for ${sel===t?'today':WDL[sel]}${day.replaced?` (in place of ${esc(day.replaced)})`:''}. Tap <b>Finish workout</b> whenever you’re done.</p>${day.replaced&&!started?`<button class="btn sec" data-act="ungen" data-di="${day.di}">Back to ${esc(day.replaced)}</button>`:''}</section>`;
     else if(day.grp&&GROUPS[day.grp]&&!started&&!day.done&&sel>=t)h+=`<section class="card"><div class="eyebrow">Muscle-group workout</div><p class="note" style="color:var(--ink);margin:4px 0 8px">${esc(GROUPS[day.grp].d)}${day.replaced?`, in place of ${esc(day.replaced)}`:''}. Tap Shuffle for different exercises.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sec" data-act="grpgo" data-g="${day.grp}" data-wd="${sel}">${SHUF}Shuffle</button><button class="btn sec" data-act="grp" data-wd="${sel}">Other muscle group</button>${day.replaced?`<button class="btn sec" data-act="ungen" data-di="${day.di}">Back to ${esc(day.replaced)}</button>`:''}</div></section>`;
+    else if(day.need&&!started&&!day.done&&sel>=t)h+=`<section class="card"><div class="eyebrow">Muscles that need it</div><p class="note" style="color:var(--ink);margin:4px 0 6px">Training what’s most overdue${day.replaced?`, in place of ${esc(day.replaced)}`:''}: ${esc(listJoin(day.needTgt.map(([m,dd])=>`${MUSCLES[m]} (${needAgo({days:dd})})`)))}.</p>${day.needSore.length?`<p class="note" style="margin:0 0 8px">Leaving out sore: ${esc(listJoin(day.needSore.map(m=>MUSCLES[m])))}, and exercises that work them on the side where there’s another choice.</p>`:''}<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sec" data-act="needgo" data-wd="${sel}">${SHUF}Build again</button><button class="btn sec" data-act="need" data-wd="${sel}">Change sore muscles</button>${day.replaced?`<button class="btn sec" data-act="ungen" data-di="${day.di}">Back to ${esc(day.replaced)}</button>`:''}</div></section>`;
     else if(day.gen&&!started&&!day.done&&sel>=t)h+=`<section class="card"><div class="eyebrow">${DICE}Random workout</div><p class="note" style="color:var(--ink);margin:4px 0 8px">Built for what ${sel===t?'today':WDL[sel]} calls for${day.replaced?`, in place of ${esc(day.replaced)}`:''}. Fresh exercises for the same kind of day, leaning toward muscles you haven’t trained lately.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sec" data-act="gen" data-wd="${sel}">${DICE}Roll again</button><button class="btn sec" data-act="flow" data-wd="${sel}">One at a time</button>${day.replaced?`<button class="btn sec" data-act="ungen" data-di="${day.di}">Back to ${esc(day.replaced)}</button>`:''}</div></section>`;
-    else if(!day.custom&&!day.catchup&&!day.done&&!logged&&sel>=t&&!(sel===t&&plan.doneToday))h+=`<button class="btn sec wide" data-act="gen" data-wd="${sel}">${DICE}Random workout</button><button class="btn sec wide" data-act="flow" data-wd="${sel}">${DICE}Nonstop: one random exercise at a time</button><button class="btn sec wide" data-act="grp" data-wd="${sel}">Train one muscle group: legs, chest, arms…</button><p class="note" style="text-align:center;margin-top:-6px">A fresh workout built for what ${sel===t?'today':'this day'} calls for: same ${st&&st.hi?'High':st?'Low':''}${st?' day, ':''}muscles that need work.</p>`;
+    else if(!day.custom&&!day.catchup&&!day.done&&!logged&&sel>=t&&!(sel===t&&plan.doneToday))h+=`<button class="btn sec wide" data-act="gen" data-wd="${sel}">${DICE}Random workout</button><button class="btn sec wide" data-act="flow" data-wd="${sel}">${DICE}Nonstop: one random exercise at a time</button><button class="btn sec wide" data-act="grp" data-wd="${sel}">Train one muscle group: legs, chest, arms…</button>${needBtn(sel)}<p class="note" style="text-align:center;margin-top:-6px">A fresh workout built for what ${sel===t?'today':'this day'} calls for: same ${st&&st.hi?'High':st?'Low':''}${st?' day, ':''}muscles that need work.</p>`;
     h+=day.items.map(it=>exCard(it,d,p,plan.meso,day)).join('');
     h+=customHTML(p,day);
     if(S.flash)h+=`<p class="formerr">${esc(S.flash)}</p>`;
@@ -2067,11 +2110,15 @@ function sheetView(p,plan){
     ${S.flash?`<p class="formerr">${esc(S.flash)}</p>`:''}
     <button class="btn wide" data-act="logactgo">Save</button><p class="note">It shows on your calendar and counts as that day’s cardio. Hard sessions count as a High day.</p></div></div>`;
   }
+  if(sh.type==='need'){
+    const rank=needRank(p,sh.wd,sh.sore),up=rank.filter(x=>!x.sore&&!x.rec).slice(0,4),skip=rank.filter(x=>x.rec&&!x.sore);
+    return `<div class="scrim" data-act="close"><div class="sheet" role="dialog" aria-modal="true" aria-label="Muscles that need it" data-stop="1"><div class="sheethead"><div><div class="eyebrow">${WDL[sh.wd]}</div><h2>What’s sore?</h2></div><button class="ghost" data-act="close">Close</button></div><p class="note">Tap anything that’s still sore. Atlas leaves those out (and steers around exercises that work them on the side) and builds the workout from the muscles you’ve gone longest without training.</p><div class="soreb" style="margin:4px 0 14px">${Object.keys(MUSCLES).filter(m=>m!=='power').map(m=>`<button data-act="needsore" data-m="${m}" aria-pressed="${sh.sore.includes(m)}">${MUSCLES[m]}</button>`).join('')}</div><section class="card"><div class="eyebrow">Most overdue</div>${up.length?`<ul class="rules" style="margin:6px 0 0">${up.map(x=>`<li><b>${MUSCLES[x.m]}</b>: ${needAgo(x)}${x.sets?` · ${x.sets} sets this week`:''}</li>`).join('')}</ul>`:'<p class="note">Everything not sore was trained in the last two days. Atlas will use the least recent of those.</p>'}${skip.length?`<p class="note" style="margin-top:8px">Also resting (trained in the last two days): ${esc(listJoin(skip.map(x=>MUSCLES[x.m])))}.</p>`:''}</section><button class="btn wide" data-act="needgo" data-wd="${sh.wd}">Build workout</button>${sh.rname?`<p class="note" style="text-align:center">Replaces ${esc(sh.rname)} for ${WDL[sh.wd]} only. Your regular plan doesn’t change.</p>`:''}</div></div>`;
+  }
   if(sh.type==='grp'){
     return `<div class="scrim" data-act="close"><div class="sheet" role="dialog" aria-modal="true" aria-label="Muscle-group workouts" data-stop="1"><div class="sheethead"><div><div class="eyebrow">${WDL[sh.wd]}</div><h2>Train one muscle group</h2></div><button class="ghost" data-act="close">Close</button></div><p class="note">${sh.rname?`Replaces ${esc(sh.rname)} for ${WDL[sh.wd]} only. Your regular plan doesn’t change.`:`A one-time workout for ${WDL[sh.wd]}.`} Exercises are picked fresh each time, with weights set like your other lifts.</p>${grpChoices(sh.wd)}</div></div>`;
   }
   if(sh.type==='neww'){
-    return `<div class="scrim" data-act="close"><div class="sheet" role="dialog" aria-modal="true" aria-label="Add a workout" data-stop="1"><div class="sheethead"><div><div class="eyebrow">${WDL[sh.wd]}</div><h2>${sh.only?'Pick a workout':'Add a workout'}</h2></div><button class="ghost" data-act="close">Close</button></div>${progChoices(p,sh)}${grpChoices(sh.wd)}${sh.only?'':`<label class="f"><span>Name</span><input id="f-wname" maxlength="40" placeholder="For example: Arms" value="${esc(sh.name||'')}"></label><p class="note">A one-time workout for ${WDL[sh.wd]}, ${fmtDay(dateFor(sh.wd))}. Weights are set like your other lifts, and your regular rotation doesn’t change.</p><div class="eyebrow" style="margin-top:4px">Start from</div><button class="opt" data-act="newwgo" data-src="blank"><span><b>Blank</b><small>Pick each exercise yourself</small></span><span class="tag">Start</span></button>${plan.days.map(d=>`<button class="opt" data-act="newwgo" data-src="${d.di}"><span><b>Copy of ${esc(d.name)}</b><small>${d.items.length} exercises · ${esc(listJoin([...new Set(d.items.map(i=>MUSCLES[i.ex.m]))]))}</small></span><span class="tag">Copy</span></button>`).join('')}`}</div></div>`;
+    return `<div class="scrim" data-act="close"><div class="sheet" role="dialog" aria-modal="true" aria-label="Add a workout" data-stop="1"><div class="sheethead"><div><div class="eyebrow">${WDL[sh.wd]}</div><h2>${sh.only?'Pick a workout':'Add a workout'}</h2></div><button class="ghost" data-act="close">Close</button></div>${progChoices(p,sh)}<div class="eyebrow" style="margin-top:4px">Based on your muscles</div>${needBtn(sh.wd,'opt')}${grpChoices(sh.wd)}${sh.only?'':`<label class="f"><span>Name</span><input id="f-wname" maxlength="40" placeholder="For example: Arms" value="${esc(sh.name||'')}"></label><p class="note">A one-time workout for ${WDL[sh.wd]}, ${fmtDay(dateFor(sh.wd))}. Weights are set like your other lifts, and your regular rotation doesn’t change.</p><div class="eyebrow" style="margin-top:4px">Start from</div><button class="opt" data-act="newwgo" data-src="blank"><span><b>Blank</b><small>Pick each exercise yourself</small></span><span class="tag">Start</span></button>${plan.days.map(d=>`<button class="opt" data-act="newwgo" data-src="${d.di}"><span><b>Copy of ${esc(d.name)}</b><small>${d.items.length} exercises · ${esc(listJoin([...new Set(d.items.map(i=>MUSCLES[i.ex.m]))]))}</small></span><span class="tag">Copy</span></button>`).join('')}`}</div></div>`;
   }
   if(sh.type==='add'){
     const d=dayByDi(plan,sh.di);if(!d)return '';
@@ -2419,6 +2466,19 @@ function handleAct(a,b,p,e){
       S.sheet=from?null:{type:'add',di:id,m:null};if(S.tab==='today')S.viewDay=wd;else S.openDay=wd;
       Store.save(p);keepScroll(()=>{});break;}
     case 'grp':{const wd=+b.dataset.wd,pl=buildPlan(p),d0=pl.byWd[wd];S.sheet={type:'grp',wd,rname:d0&&!d0.custom?d0.name:(d0&&d0.replaced)||null};keepScroll(()=>{});break;}
+    case 'need':{const wd=+b.dataset.wd,date=isoDate(dateFor(wd)),pl=buildPlan(p),d0=pl.byWd[wd],cur=(p.cw||[]).find(w=>w.need&&w.date===date);
+      const ci=(p.checkin&&p.checkin.date===date)?p.checkin:null;
+      S.sheet={type:'need',wd,sore:(cur?cur.sore:(ci&&ci.sore)||[]).slice(),rname:d0&&!d0.custom?d0.name:(d0&&d0.replaced)||null};keepScroll(()=>{});break;}
+    case 'needsore':{if(!S.sheet||S.sheet.type!=='need')break;const m=b.dataset.m,a=S.sheet.sore,i=a.indexOf(m);if(i<0)a.push(m);else a.splice(i,1);keepScroll(()=>{});break;}
+    case 'needgo':{const wd=+b.dataset.wd,date=isoDate(dateFor(wd)),wk0=isoDate(dateFor(0)),cur=(p.cw||[]).find(w=>w.need&&w.date===date);
+      const sore=(S.sheet&&S.sheet.type==='need'?S.sheet.sore:(cur&&cur.sore)||[]).slice();
+      const g=needWorkout(p,wd,sore);if(!g.list.length)break;
+      const pl=buildPlan({...p,cw:(p.cw||[]).filter(w=>w.date!==date)}),base=pl.byWd[wd]&&!pl.byWd[wd].done?pl.byWd[wd]:null;
+      let id='w'+Date.now();while(cwOf(p,id))id='w'+(Date.now()+Math.floor(Math.random()*1000));
+      p.cw=(p.cw||[]).filter(w=>w.date&&w.date>=wk0&&w.date!==date);p.cw.push({id,name:'Muscles that need it',wd,date,gen:true,need:true,sore,tgt:g.tgt,rname:base?base.name:null,high:g.high,list:g.list});
+      // Today's check-in keeps the same sore list, so the sore warnings elsewhere match.
+      if(p.checkin&&p.checkin.date===date)p.checkin.sore=sore.slice();
+      S.sheet=null;if(S.tab==='today')S.viewDay=wd;else S.openDay=wd;Store.save(p);keepScroll(()=>{});break;}
     case 'grpgo':{const g=b.dataset.g,G=GROUPS[g],wd=+b.dataset.wd,date=isoDate(dateFor(wd)),wk0=isoDate(dateFor(0));if(!G)break;
       const list=grpWorkout(p,g);if(!list.length)break;
       const pl=buildPlan({...p,cw:(p.cw||[]).filter(w=>w.date!==date)}),base=pl.byWd[wd]&&!pl.byWd[wd].done?pl.byWd[wd]:null;
