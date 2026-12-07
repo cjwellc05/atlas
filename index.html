@@ -147,6 +147,8 @@ h2{font-family:var(--f-display);font-weight:700;font-size:22px;letter-spacing:.0
 .mchips{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;scrollbar-width:none}
 .mchips button{flex:none;border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:6px 12px;font-size:13px;font-weight:600}
 .mchips button[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.mchips button.need{border-color:var(--bad);color:var(--bad)}.mchips button.need[aria-pressed="true"]{background:var(--bad);color:var(--bg);border-color:var(--bad)}.mchips button small{font-weight:500;opacity:.8}
+.needcard{border-color:var(--bad)}.needcard .eyebrow{color:var(--bad)}
 .lrow{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px;text-align:left;width:100%}
 .lrow.off{opacity:.55}
 .lrow b{font-weight:700;display:block}
@@ -1044,6 +1046,22 @@ function muscleStatus(p,plan){
     return{m,days,st,never:!last[m],next};
   });
 }
+// Muscles that need work right now, most overdue first: every muscle (not only planned ones), by days since
+// it was last trained. Leaves out muscles already in this workout, ones trained in the last 2 days, and ones
+// marked sore in today's check-in. If nothing is due yet, the longest-rested few come back marked rested:true.
+function needMuscles(p,skip){
+  const eq=eqSet(p),skipS=new Set(skip||[]),last={},today=new Date(isoDate()+'T12:00');
+  const ci=p.checkin&&p.checkin.date===isoDate()?p.checkin:null;(ci&&ci.sore||[]).forEach(m=>skipS.add(m));
+  (p.sessions||[]).forEach(s=>s.entries.forEach(e=>{const ex=BY[e.id];if(!ex)return;const ms=[ex.m];if(ex.k==='c'&&e.sets.length>=2)ms.push(...ex.s);ms.forEach(m=>{if(!last[m]||s.date>last[m])last[m]=s.date;});}));
+  const start=p.start?new Date(p.start+'T12:00'):(p.created?new Date(isoDate(new Date(p.created))+'T12:00'):today);
+  const all=Object.keys(MUSCLES).filter(m=>m!=='power'&&!skipS.has(m)&&LIB.some(x=>x.m===m&&!x.po&&avail(x,eq))).map(m=>{
+    const ref=last[m]?new Date(last[m]+'T12:00'):(start<today?start:today),days=Math.max(0,Math.round((today-ref)/864e5));
+    return{m,days,never:!last[m],st:days>7||(!last[m]&&days>4)?'overdue':days>=5||!last[m]?'due':'ready'};
+  }).filter(x=>x.never||x.days>=2).sort((a,b)=>(b.never-a.never)||(b.days-a.days));
+  const due=all.filter(x=>x.st!=='ready');
+  return due.length?due:all.slice(0,3).map(x=>({...x,rested:true}));
+}
+const needAge=x=>x.never?'not trained yet':x.days+' days';
 // Random workout: built from what the day calls for. It keeps the day's High/Low type and muscles,
 // leans toward muscles that are due, and leaves out ones still recovering.
 const GEN_HIGH=['power','quads','hamstrings','glutes','calves','core'],GEN_LOW=['chest','lats','upperback','shoulders','biceps','triceps','core','calves'];
@@ -1537,8 +1555,9 @@ function keepGoingHTML(p,plan,day){
   const xs=day.items.filter(i=>i.extra),d=getDraft(p,day);let h='';
   if(xs.length)h+=`<div class="eyebrow" style="margin-top:4px">Keep going</div>`+xs.map(it=>exCard(it,d,p,plan.meso,day)).join('')+(S.flash?`<p class="formerr">${esc(S.flash)}</p>`:'')+`<button class="btn wide" data-act="finish">Save ${xs.length>1?'these exercises':'this exercise'}</button><p class="note" style="text-align:center">Added to today’s ${esc(day.name)}.</p>`;
   const have=new Set(day.items.filter(i=>i.extra).map(i=>i.ex.m)),eq=eqSet(p);
-  const ms=Object.keys(MUSCLES).filter(m=>!have.has(m)&&LIB.some(x=>x.m===m&&!x.po&&avail(x,eq)));
-  h+=`<section class="card"><h2 style="margin-bottom:4px">${xs.length?'Add another?':'Want to keep going?'}</h2><p class="note" style="margin:0 0 10px">Pick a muscle and Atlas adds an exercise for it. It’s saved into today’s workout.</p><div class="mchips" style="flex:none;flex-wrap:wrap">${ms.map(m=>`<button data-act="addm" data-m="${m}">${MUSCLES[m]}</button>`).join('')}</div><button class="btn sec wide" style="margin-top:10px" data-act="addrand">${DICE}Add a random exercise</button></section>`;
+  const need=needMuscles(p,[...have,...day.items.map(i=>i.ex.m)]),rested=need.length&&need[0].rested,needS=new Set(need.map(x=>x.m));
+  const ms=Object.keys(MUSCLES).filter(m=>!have.has(m)&&!needS.has(m)&&LIB.some(x=>x.m===m&&!x.po&&avail(x,eq)));
+  h+=`<section class="card"><h2 style="margin-bottom:4px">${xs.length?'Add another?':'Want to keep going?'}</h2><p class="note" style="margin:0 0 10px">Pick a muscle and Atlas adds an exercise for it. It’s saved into today’s workout.</p>${need.length?`<div class="eyebrow"${rested?'':' style="color:var(--bad)"'}>${rested?'Rested longest':'Needs work'}</div><div class="mchips" style="flex:none;flex-wrap:wrap;margin:4px 0 10px">${need.map(x=>`<button${rested?'':' class="need"'} data-act="addm" data-m="${x.m}">${rested?'':'● '}${MUSCLES[x.m]} <small>${needAge(x)}</small></button>`).join('')}</div><div class="eyebrow">Other muscles</div>`:''}<div class="mchips" style="flex:none;flex-wrap:wrap${need.length?';margin-top:4px':''}">${ms.map(m=>`<button data-act="addm" data-m="${m}">${MUSCLES[m]}</button>`).join('')}</div><button class="btn sec wide" style="margin-top:10px" data-act="addrand">${DICE}Add a random exercise</button></section>`;
   return h;
 }
 function customHTML(p,day){
@@ -2056,9 +2075,12 @@ function sheetView(p,plan){
   }
   if(sh.type==='add'){
     const d=dayByDi(plan,sh.di);if(!d)return '';
-    const inDay=new Set(d.items.map(i=>i.ex.id)),ms=Object.keys(MUSCLES),m=sh.m||'chest';
+    const inDay=new Set(d.items.map(i=>i.ex.id)),need=needMuscles(p,d.items.map(i=>i.ex.m)),needS=new Set(need.map(x=>x.m));
+    const ms=[...need.map(x=>x.m),...Object.keys(MUSCLES).filter(k=>!needS.has(k))],m=sh.m||(need[0]&&need[0].m)||'chest';
     const list=LIB.filter(x=>x.m===m).sort((a,b)=>(avail(b,eq)-avail(a,eq))||(a.i-b.i));
-    return `<div class="scrim" data-act="close"><div class="sheet" role="dialog" aria-modal="true" aria-label="Add an exercise" data-stop="1"><div class="sheethead"><div><div class="eyebrow">${esc(d.name)}</div><h2>Add an exercise</h2></div><button class="ghost" data-act="close">Close</button></div><p class="note">It joins ${esc(d.name)} every time that workout comes up, with weights set like any other lift.</p><div class="mchips" style="flex:none">${ms.map(k=>`<button data-act="addexm" data-m="${k}" aria-pressed="${k===m}">${MUSCLES[k]}</button>`).join('')}</div>${list.map(x=>{const ok=avail(x,eq),dup=inDay.has(x.id);return `<button class="opt" data-act="addexpick" data-ex="${x.id}" ${!ok||dup?'disabled':''}><span><b>${esc(x.n)}</b><small>${x.k==='c'?'Compound':'Isolation'}${x.s.length?' · also '+x.s.map(m=>MUSCLES[m].toLowerCase()).join(', '):''}${!ok?' · needs '+x.eq.filter(e=>!eq.has(e)).map(e=>EQN[e].toLowerCase()).join(', '):''}${dup?' · already in this workout':''}</small></span><span class="tag ${dup?'in':''}">${dup?'In':'Add'}</span></button>`;}).join('')}</div></div>`;
+    // One suggested exercise for each of the top muscles that need work.
+    const used=new Set(inDay),sug=need.slice(0,3).map(x=>{const ex=pickEx({m:x.m,k:'c'},eq,used,{},p);if(ex)used.add(ex.id);return ex?{x,ex}:null;}).filter(Boolean);
+    return `<div class="scrim" data-act="close"><div class="sheet" role="dialog" aria-modal="true" aria-label="Add an exercise" data-stop="1"><div class="sheethead"><div><div class="eyebrow">${esc(d.name)}</div><h2>Add an exercise</h2></div><button class="ghost" data-act="close">Close</button></div><p class="note">${d.gen||d.log?`It’s added to this ${esc(d.name)} only.`:`It joins ${esc(d.name)} every time that workout comes up.`} Weights are set like any other lift.</p>${sug.length?`<section class="card${need[0].rested?'':' needcard'}"><div class="eyebrow">${need[0].rested?'Most rested':'Needs work'}</div><p class="note" style="margin:2px 0 8px">${need[0].rested?'Nothing is overdue. These have rested longest':'Muscles you haven’t trained lately'}: ${esc(listJoin(need.slice(0,5).map(x=>`${MUSCLES[x.m]} (${needAge(x)})`)))}.</p>${sug.map(({x,ex})=>`<button class="opt" data-act="addexpick" data-ex="${ex.id}"><span><b>${esc(ex.n)}</b><small>${MUSCLES[x.m]} · ${needAge(x)}${ex.s.length?' · also '+ex.s.map(k=>MUSCLES[k].toLowerCase()).join(', '):''}</small></span><span class="tag">Add</span></button>`).join('')}</section><div class="eyebrow" style="margin-top:4px">Or pick a muscle</div>`:''}<div class="mchips" style="flex:none">${ms.map(k=>`<button data-act="addexm" data-m="${k}" aria-pressed="${k===m}"${needS.has(k)&&!need[0].rested?' class="need"':''}>${needS.has(k)&&!need[0].rested?'● ':''}${MUSCLES[k]}</button>`).join('')}</div>${list.map(x=>{const ok=avail(x,eq),dup=inDay.has(x.id);return `<button class="opt" data-act="addexpick" data-ex="${x.id}" ${!ok||dup?'disabled':''}><span><b>${esc(x.n)}</b><small>${x.k==='c'?'Compound':'Isolation'}${x.s.length?' · also '+x.s.map(m=>MUSCLES[m].toLowerCase()).join(', '):''}${!ok?' · needs '+x.eq.filter(e=>!eq.has(e)).map(e=>EQN[e].toLowerCase()).join(', '):''}${dup?' · already in this workout':''}</small></span><span class="tag ${dup?'in':''}">${dup?'In':'Add'}</span></button>`;}).join('')}</div></div>`;
   }
   if(sh.type==='info'){
     const x=BY[sh.ex];
@@ -2379,7 +2401,7 @@ function handleAct(a,b,p,e){
       else{p.rm=p.rm||{};p.rm[k]=b.dataset.ex;}
       Store.save(p);keepScroll(()=>{});break;}
     case 'putback':if(p.rm){delete p.rm[b.dataset.key];Store.save(p);}keepScroll(()=>{});break;
-    case 'addex':S.sheet={type:'add',di:parseDi(b.dataset.di),m:'chest'};keepScroll(()=>{});break;
+    case 'addex':S.sheet={type:'add',di:parseDi(b.dataset.di),m:null};keepScroll(()=>{});break;
     case 'addexm':S.sheet.m=b.dataset.m;{const sc=document.querySelector('.sheet'),y=sc?sc.scrollTop:0;keepScroll(()=>{});const s2=document.querySelector('.sheet');if(s2)s2.scrollTop=y;}break;
     case 'addexpick':{const di=S.sheet.di;setAdds(p,di,[...getAdds(p,di),b.dataset.ex]);S.sheet=null;Store.save(p);keepScroll(()=>{});break;}
     case 'neww':S.sheet={type:'neww',wd:+b.dataset.wd,only:b.dataset.only||''};keepScroll(()=>{});break;
@@ -2394,7 +2416,7 @@ function handleAct(a,b,p,e){
       let id='w'+Date.now();while(cwOf(p,id))id='w'+(Date.now()+Math.floor(Math.random()*1000));
       const date=isoDate(dateFor(wd)),wk0=isoDate(dateFor(0));
       p.cw=(p.cw||[]).filter(w=>w.date&&w.date>=wk0&&w.date!==date);p.cw.push({id,name,wd,date,list:from?from.items.map(i=>i.ex.id):[]});
-      S.sheet=from?null:{type:'add',di:id,m:'chest'};if(S.tab==='today')S.viewDay=wd;else S.openDay=wd;
+      S.sheet=from?null:{type:'add',di:id,m:null};if(S.tab==='today')S.viewDay=wd;else S.openDay=wd;
       Store.save(p);keepScroll(()=>{});break;}
     case 'grp':{const wd=+b.dataset.wd,pl=buildPlan(p),d0=pl.byWd[wd];S.sheet={type:'grp',wd,rname:d0&&!d0.custom?d0.name:(d0&&d0.replaced)||null};keepScroll(()=>{});break;}
     case 'grpgo':{const g=b.dataset.g,G=GROUPS[g],wd=+b.dataset.wd,date=isoDate(dateFor(wd)),wk0=isoDate(dateFor(0));if(!G)break;
@@ -2437,7 +2459,7 @@ function handleAct(a,b,p,e){
     case 'loglift':{const wd=+b.dataset.wd;let id='w'+Date.now();while(cwOf(p,id))id='w'+(Date.now()+Math.floor(Math.random()*1000));
       const date=isoDate(dateFor(wd)),wk0=isoDate(dateFor(0));
       p.cw=(p.cw||[]).filter(w=>w.date&&w.date>=wk0&&w.date!==date);p.cw.push({id,name:'Logged workout',wd,date,log:true,list:[]});
-      S.sheet={type:'add',di:id,m:'chest'};S.viewDay=wd;Store.save(p);keepScroll(()=>{});break;}
+      S.sheet={type:'add',di:id,m:null};S.viewDay=wd;Store.save(p);keepScroll(()=>{});break;}
     case 'close':S.sheet=null;{const y=window.scrollY;render();window.scrollTo({top:y});}break;
     case 'pick':{const ua=S.sheet.key.match(UKEY);
       if(ua){const di=parseDi(ua[1]);setAdds(p,di,getAdds(p,di).map(id=>id===ua[2]?b.dataset.ex:id));const cw=isCW(di)&&cwOf(p,di);if(cw&&cw.pslot&&cw.pslot[ua[2]]!=null){cw.pslot[b.dataset.ex]=cw.pslot[ua[2]];delete cw.pslot[ua[2]];}}
