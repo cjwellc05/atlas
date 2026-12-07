@@ -265,6 +265,12 @@ legend{font-family:var(--f-display);font-weight:700;font-size:19px;letter-spacin
 .stepper .val b{font-family:var(--f-mono);font-size:34px;font-weight:600;letter-spacing:-.02em}
 .stepper .val small{display:block;font-size:12px;color:var(--muted);font-weight:600}
 .btn.big{padding:16px;font-size:17px}
+.wclock{text-align:center;background:var(--surface-2);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.wclock .wt{font-family:var(--f-mono);font-size:56px;font-weight:600;line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.wclock .wl{font-size:13px;font-weight:600;color:var(--muted);margin-top:6px}
+.wclock .tbar{background:var(--line);margin-top:10px}
+.wclock.up{border-color:var(--good)}
+.wclock.up .wt,.wclock.up .wl{color:var(--good)}
 .upnext{font-size:13.5px;color:var(--muted);border-top:1px solid var(--line);padding-top:10px}
 .cdone{color:var(--good);font-weight:700;font-size:14px}
 .cheer{margin:6px 0 0;font-size:14.5px;line-height:1.45;color:var(--ink);border-left:3px solid var(--accent);padding-left:10px}
@@ -628,6 +634,7 @@ function nextMonday(){const d=new Date();d.setDate(d.getDate()+((7-((d.getDay()+
 function dateFor(wd){const d=new Date();d.setDate(d.getDate()+(wd-todayIdx()));return d;}
 const fmtDay=d=>d.toLocaleDateString(undefined,{month:'short',day:'numeric'});
 const fmtRest=s=>s>=60?(Math.floor(s/60)+':'+String(s%60).padStart(2,'0')):s+' s';
+const WARM_MIN=5; // warm-up length; the countdown uses this too
 const fmtClock=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
 const listJoin=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a[a.length-1];
 const uid=()=>Math.random().toString(36).slice(2,10);
@@ -1360,7 +1367,7 @@ function scheduleBeep(tm){
 }
 function notifyRest(tm){
   try{if(!('Notification' in window)||Notification.permission!=='granted'||!navigator.serviceWorker)return;
-    navigator.serviceWorker.ready.then(r=>r.showNotification('Rest done',{body:tm.label&&/^Next|^Switch|^Rest ·/.test(tm.label)?tm.label.replace(/^Rest · then /,'Next: ').replace(/^Rest · /,'Next set: '):'Time for your next set.',tag:'atlas-timer',renotify:true,vibrate:[200,100,200],icon:'icons/icon-192.png',badge:'icons/icon-192.png'})).catch(()=>{});}catch(e){}
+    navigator.serviceWorker.ready.then(r=>r.showNotification(tm.kind==='warm'?'Warm-up done':'Rest done',{body:tm.kind==='warm'?'Time for your ramp-up sets.':tm.label&&/^Next|^Switch|^Rest ·/.test(tm.label)?tm.label.replace(/^Rest · then /,'Next: ').replace(/^Rest · /,'Next set: '):'Time for your next set.',tag:'atlas-timer',renotify:true,vibrate:[200,100,200],icon:'icons/icon-192.png',badge:'icons/icon-192.png'})).catch(()=>{});}catch(e){}
 }
 function askNotify(){try{if('Notification' in window&&Notification.permission==='default'&&!lsGet('atlas.np',false)){lsSet('atlas.np',true);Notification.requestPermission();}}catch(e){}}
 function beep(){
@@ -1464,7 +1471,7 @@ function coachCard(p,plan,day,c){
   const first=day.items.find(it=>it.ex.k==='c'&&it.w!=null);const ramp=rampSets(first);
   const st=[
     {k:'ci',ok:!!ci&&!S.ciEdit,t:'Check in',s:ci?({great:'Feeling strong',ok:'Feeling normal',low:'Low energy: one set less on each lift'}[ci.energy]+(ci.sore&&ci.sore.length?` · sore ${ci.sore.map(m=>MUSCLES[m].toLowerCase()).join(', ')}`:'')):'How are you feeling today?'},
-    {k:'warm',ok:!!d._warm,t:'Warm up',s:'5 minutes easy, then ramp-up sets'},
+    {k:'warm',ok:!!d._warm,t:'Warm up',s:`${WARM_MIN} minutes easy, then ramp-up sets`},
     {k:'lift',ok:doneSets>=steps.length&&steps.length>0,t:`Lift: ${esc(day.name)}`,s:`${doneSets} of ${steps.length} sets · about ${day.mins} min`},
   ];
   if(c)st.push({k:'cardio',ok:p.cdone===today,t:`Cardio: ${c.title}`,s:`${c.min} min ${esc(CMN[c.mode]||c.mode).toLowerCase()} · after lifting`});
@@ -1473,7 +1480,7 @@ function coachCard(p,plan,day,c){
   const act=k=>{
     if(k==='ci'){const t=S.ci||{energy:null,sore:[]};const ms=[...new Set(day.items.map(i=>i.ex.m))].filter(m=>m!=='power');
       return `<div class="energy" role="group" aria-label="Energy">${[['great','Strong'],['ok','Normal'],['low','Low energy']].map(([v,l])=>`<button data-act="cien" data-v="${v}" aria-pressed="${t.energy===v}">${l}</button>`).join('')}</div><small class="note">Anything sore? Tap it.</small><div class="soreb">${ms.map(m=>`<button data-act="cisore" data-m="${m}" aria-pressed="${t.sore.includes(m)}">${MUSCLES[m]}</button>`).join('')}</div><button class="btn" data-act="cisave" ${t.energy?'':'disabled style="opacity:.5"'}>Save check-in</button>${S.ciEdit?'<button class="link" data-act="cicancel">Cancel</button>':''}`;}
-    if(k==='warm')return `<small class="note">5 min brisk walk, bike or jump rope. Then on ${first?esc(first.ex.n):'your first lift'}:</small>${ramp&&ramp.length?`<div class="ramp">${ramp.map(([w,r])=>`${w} lb × ${r}`).join(' → ')} → work sets</div>`:''}<button class="btn" data-act="warm">Warm-up done</button>`;
+    if(k==='warm'){const wr=S.timer&&S.timer.kind==='warm';return `<small class="note">${WARM_MIN} min brisk walk, bike or jump rope. Then on ${first?esc(first.ex.n):'your first lift'}:</small>${ramp&&ramp.length?`<div class="ramp">${ramp.map(([w,r])=>`${w} lb × ${r}`).join(' → ')} → work sets</div>`:''}${wr?'':`<button class="btn" data-act="warmgo">Start warm-up · ${WARM_MIN}:00</button>`}<button class="btn${wr?'':' sec'}" data-act="warm">Warm-up done</button>`;}
     if(k==='lift')return `<button class="btn" data-act="guide">${doneSets?'Resume':'Start'} guided workout</button>`;
     if(k==='cardio')return `<button class="btn" data-act="cdone">Mark cardio done</button>`;
     if(k==='fin')return `<button class="btn" data-act="finish">Finish workout</button>`;
@@ -1488,7 +1495,7 @@ function guideView(p,day){
   let h=`<div class="gprog" aria-hidden="true"><i style="width:${steps.length?doneN/steps.length*100:0}%"></i></div>`;
   if(!d._warm){
     const first=day.items.find(it=>it.ex.k==='c'&&it.w!=null),ramp=rampSets(first);
-    return h+`<section class="guide"><div class="eyebrow">Step 1 · Warm up</div><h2 class="gname">Get warm first</h2><p class="cue">5 minutes of easy movement: brisk walk, bike, or jump rope. You should be breathing a little harder, not tired.</p>${ramp&&ramp.length?`<p class="cue">Then ramp up on <b>${esc(first.ex.n)}</b>:</p><div class="ramp">${ramp.map(([w,r])=>`${w} lb × ${r}`).join(' → ')}</div>`:''}<button class="btn wide big" data-act="warm">Warm-up done</button><button class="link" data-act="unguide">Show full exercise list</button></section>`;
+    return h+`<section class="guide"><div class="eyebrow">Step 1 · Warm up</div><h2 class="gname">Get warm first</h2><p class="cue">${WARM_MIN} minutes of easy movement: brisk walk, bike, or jump rope. You should be breathing a little harder, not tired.</p>${warmClock()}${ramp&&ramp.length?`<p class="cue">Then ramp up on <b>${esc(first.ex.n)}</b>:</p><div class="ramp">${ramp.map(([w,r])=>`${w} lb × ${r}`).join(' → ')}</div>`:''}${S.timer&&S.timer.kind==='warm'?`<button class="btn wide big" data-act="warm">Warm-up done</button>`:`<button class="btn wide big" data-act="warmgo">Start warm-up</button><button class="link" data-act="warm">Already warm? Skip to lifting</button>`}<button class="link" data-act="unguide">Show full exercise list</button></section>`;
   }
   if(idx<0){
     return h+`<section class="guide" style="border-color:var(--good)"><div class="eyebrow" style="color:var(--good)">All sets done</div><h2 class="gname">That’s the whole workout</h2><p class="cue">Every set finished. Save it so Atlas can set your weights for next time, and give yourself credit for showing up.</p>${skippedHTML(day,d)}<button class="btn wide big" data-act="finish">Finish workout</button><button class="link" data-act="unguide">Review sets first</button></section>`;
@@ -1952,7 +1959,7 @@ function profileView(p){
   h+=`<section class="card"><h2>Household</h2><p class="note" style="margin:4px 0 6px">Each person gets their own plan, weights and history.</p><div class="people">${S.profiles.map(q=>`<div class="person"><span class="av" style="width:30px;height:30px;border-radius:50%;background:${q.id===p.id?'var(--accent)':'var(--surface-2)'};color:${q.id===p.id?'var(--accent-ink)':'var(--ink)'};display:grid;place-items:center;font-weight:700">${initials(q.name)}</span><span><b>${esc(q.name)}</b><br><small class="note">${GOALS[q.goal][0]} · ${q.days.length} days</small></span>${q.id===p.id?'<span class="tag in">Active</span>':`<button class="ghost" data-act="switch" data-id="${q.id}">Switch</button>`}</div>`).join('')}</div><button class="btn sec wide" style="margin-top:10px" data-act="add">Add a person</button></section>`;
   h+=`<section class="card"><h2>Training program</h2><p class="note" style="margin:4px 0 10px">Choose how Atlas lays out your week.</p><div class="seg"><button class="opt" data-act="setsplit" data-v="std" aria-current="${!isHL(p)}" style="display:block"><b>Atlas plan</b><small style="display:block">Your lifting days, with the workouts rotating through them.</small></button><button class="opt" data-act="setsplit" data-v="hl" aria-current="${isHL(p)}" style="display:block"><b>High/Low athlete week</b><small style="display:block">3 hard days and 3 easy days, with the exact sessions from the video: Mon Upper Armour, Tue Speed + Lowers, Wed Aerobic, Thu Power + Lowers, Fri Upper Armour, Sat rest, Sun Speed + Fitness.</small></button></div></section>`;
   h+=backupCard();
-  h+=`<p class="note">${Store.mode==='cloud'?'Saved to your Claude account, so it opens on any device where you’re signed in.':'Saved on this phone. App version 28.'} Weights are estimates; start light, stop if something hurts, and check with a doctor if you have a health condition.</p>`;
+  h+=`<p class="note">${Store.mode==='cloud'?'Saved to your Claude account, so it opens on any device where you’re signed in.':'Saved on this phone. App version 31.'} Weights are estimates; start light, stop if something hurts, and check with a doctor if you have a health condition.</p>`;
   if(S.confirmDel===p.id)h+=`<div class="banner bad">Delete ${esc(p.name)} and all of their logged workouts? This can’t be undone.<div style="display:flex;gap:8px;margin-top:10px"><button class="btn danger" data-act="delyes">Delete</button><button class="btn sec" data-act="delno">Cancel</button></div></div>`;
   else h+=`<button class="link" style="color:var(--bad);align-self:flex-start" data-act="del">Delete ${esc(p.name)}</button>`;
   return h;
@@ -2075,7 +2082,10 @@ function render(){
 }
 
 /* ---------- timer ---------- */
-function startTimer(sec,label){S.timer={end:Date.now()+sec*1000,total:sec,label,buzzed:false};saveUi();renderTimer();}
+function startTimer(sec,label,kind){S.timer={end:Date.now()+sec*1000,total:sec,label,buzzed:false};if(kind)S.timer.kind=kind;saveUi();renderTimer();}
+// Big countdown on the guided warm-up screen. renderTimer() keeps it ticking.
+function warmClock(){const t=S.timer&&S.timer.kind==='warm'?S.timer:null,left=t?Math.max(0,Math.ceil((t.end-Date.now())/1000)):WARM_MIN*60;
+  return `<div class="wclock${t&&!left?' up':''}" id="wclock" role="timer" aria-live="off"><div class="wt">${left?fmtClock(left):'0:00'}</div><div class="tbar"><i style="width:${t?100*(1-left/t.total):0}%"></i></div><div class="wl">${!t?'Tap Start warm-up and the clock counts down':left?'Keep moving, easy pace':'Time’s up. Nice work.'}</div></div>`;}
 // Android can close a backgrounded app to free memory. Saving where you were (screen, guided mode,
 // rest timer) lets Atlas reopen in the same spot with the timer still counting from its real end time.
 function saveUi(){if(S.loading)return;lsSet('atlas.ui',{date:isoDate(),t:Date.now(),tab:S.tab,viewDay:S.viewDay,guide:!!S.guide,timer:S.timer,pid:S.activeId});}
@@ -2086,14 +2096,18 @@ function restoreUi(){
 }
 function renderTimer(){
   const el=document.getElementById('timer');if(!el)return;
+  const wc=document.getElementById('wclock');
+  if(wc&&!(S.timer&&S.timer.kind==='warm'))wc.outerHTML=warmClock();
   if(!S.timer){el.hidden=true;if(sched.end)cancelBeep();return;}
   if(!S.timer.buzzed&&sched.end!==S.timer.end)scheduleBeep(S.timer);
   const left=Math.max(0,Math.ceil((S.timer.end-Date.now())/1000));
-  el.hidden=false;
+  const warm=S.timer.kind==='warm';
+  if(warm&&wc)wc.outerHTML=warmClock();
+  el.hidden=warm&&!!wc; // the guided warm-up screen shows its own big clock
   el.querySelector('.tt').textContent=left>0?fmtClock(left):'Go';
-  el.querySelector('.tl').textContent=left>0?S.timer.label:'Rest done. Next set.';
+  el.querySelector('.tl').textContent=left>0?S.timer.label:warm?'Warm-up done. Ramp-up sets next.':'Rest done. Next set.';
   el.querySelector('.tbar i').style.width=(100*(1-left/S.timer.total))+'%';
-  if(left===0&&!S.timer.buzzed){S.timer.buzzed=true;saveUi();const played=sched.end===S.timer.end&&actx&&actx.state==='running';if(document.visibilityState==='visible'){try{navigator.vibrate&&navigator.vibrate([200,100,200]);}catch(e){}if(!played)beep();}const t=S.timer;setTimeout(()=>{if(S.timer===t){S.timer=null;saveUi();renderTimer();}},4000);}
+  if(left===0&&!S.timer.buzzed){S.timer.buzzed=true;saveUi();const played=sched.end===S.timer.end&&actx&&actx.state==='running';if(document.visibilityState==='visible'){try{navigator.vibrate&&navigator.vibrate([200,100,200]);}catch(e){}if(!played)beep();}const t=S.timer;if(!warm)setTimeout(()=>{if(S.timer===t){S.timer=null;saveUi();renderTimer();}},4000);}
 }
 setInterval(renderTimer,500);
 
@@ -2259,7 +2273,8 @@ function handleAct(a,b,p,e){
       else break;
       p.over={};delete p.rm;delete p.adds;delete p.seeds;Store.save(p);S.viewDay=null;keepScroll(()=>{});break;}
     case 'reopen':S.reopen=b.dataset.k;keepScroll(()=>{});break;
-    case 'warm':{const plan=buildPlan(p),day=currentDay(p,plan);if(!day)break;const d=getDraft(p,day);d._warm=true;S.cheer='Warmed up. First working set: own the form.';saveDraft(p,day,d);keepScroll(()=>{});break;}
+    case 'warmgo':askNotify();unlockAudio();startTimer(WARM_MIN*60,'Warm-up · keep moving','warm');keepScroll(()=>{});break;
+    case 'warm':{const plan=buildPlan(p),day=currentDay(p,plan);if(!day)break;const d=getDraft(p,day);d._warm=true;if(S.timer&&S.timer.kind==='warm')S.timer=null;S.cheer='Warmed up. First working set: own the form.';saveDraft(p,day,d);keepScroll(()=>{});break;}
     case 'gstep':{const plan=buildPlan(p),day=currentDay(p,plan);if(!day)break;const d=getDraft(p,day),steps=guideSteps(day);
       const cur=steps.find(([it,i])=>{const s=d[it.key].sets[i];return s&&!s.done&&!s.skip;});if(!cur)break;
       const [it,i]=cur,s=d[it.key].sets[i],f=b.dataset.f,dv=+b.dataset.d;
